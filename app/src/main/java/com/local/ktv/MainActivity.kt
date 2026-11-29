@@ -156,6 +156,22 @@ class MainActivity : AppCompatActivity() {
     )
 
     /**
+     * 曲库查询/翻页专用线程池。
+     *
+     * ⚠️ **绝不能用 [io] 池**：`io` 只有 4 个线程，且被"点歌即下即播"(`streamDownloadAndPlay`)、
+     * `downloadSong`、曲库初始化/网络拉取/扫盘等几十秒的长任务占用。曲库翻页/列表查询
+     * (`queryBrowsePage` 等)过去也提交到 `io`，点歌下载时会排在长任务后面排队，
+     * 表现为点"下一页"后要等约 4 秒才出结果（曲库越大越明显）。
+     * 本池只承载纯 DB 只读查询（毫秒级），与下载长任务物理隔离，翻页即时响应。
+     * 生命周期与 [io] 一致：onDestroy 里 shutdownNow；同样用 DiscardPolicy 避免
+     * 切语言重建 Activity 时残留回调再 execute 抛 RejectedExecutionException。
+     */
+    private val catalogIo: ExecutorService = ThreadPoolExecutor(
+        4, 4, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue<Runnable>(),
+        ThreadPoolExecutor.DiscardPolicy()
+    )
+
+    /**
      * 「切歌 → 公放」专用单线程执行器。
      *
      * ⚠️ **绝不能用 [io] 池**：它只有 4 个线程，"点歌即下即播"（`streamDownloadAndPlay`）这类
@@ -816,6 +832,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         io.shutdownNow()
+        catalogIo.shutdownNow()
         main.removeCallbacks(lyricTicker)
         main.removeCallbacks(homeBannerRunnable)
         main.removeCallbacks(autoFullscreenRunnable)
@@ -1609,7 +1626,7 @@ class MainActivity : AppCompatActivity() {
         if (!library.muse.isAvailable()) return
         adapter.clear()
         busy(true, getString(R.string.ui_a_0216))
-        io.execute(Runnable {
+        catalogIo.execute(Runnable {
             var area: String? = null
             var type: String? = null
             if (KtvRaw.get(R.string.ui_a_0072) == group) area = KtvRaw.get(R.string.ui_a_0072)
@@ -8290,7 +8307,7 @@ class MainActivity : AppCompatActivity() {
         searchLanguage = KtvRaw.get(R.string.ui_a_0069)
         updateCategories()
         performSearch()
-        io.execute {
+        catalogIo.execute {
             val languages = if (library.muse.isAvailable()) library.muse.languages() else emptyList()
             main.post {
                 if (currentTabIndex != 0 || searchScope != "song") return@post
@@ -8344,7 +8361,7 @@ class MainActivity : AppCompatActivity() {
         searchLanguage = KtvRaw.get(R.string.ui_a_0069)
         updateCategories()
         loadLocalCatalogPage()
-        io.execute {
+        catalogIo.execute {
             val languages = if (library.muse.isAvailable()) library.muse.languages() else emptyList()
             main.post {
                 if (currentTabIndex != 10 || searchScope != "local") return@post
@@ -8410,7 +8427,7 @@ class MainActivity : AppCompatActivity() {
         confirm.text = getString(R.string.ui_p_089, immediateRecommendations.size)
         confirm.isEnabled = immediateRecommendations.isNotEmpty()
         confirm.alpha = if (immediateRecommendations.isEmpty()) 0.55f else 1f
-        io.execute {
+        catalogIo.execute {
             val quickSongs = library.muse.quickSongs(30)
             val quickRecommendations = (historySnapshot.asSequence() + queueSnapshot.asSequence() +
                 quickSongs.asSequence() + immediateRecommendations.asSequence())
@@ -8884,7 +8901,7 @@ class MainActivity : AppCompatActivity() {
             busy(true, getString(R.string.ui_a_0650))
             return
         }
-        io.execute {
+        catalogIo.execute {
             val playlists = library.muse.rankPlaylists()
             main.post {
                 if (currentTabIndex != 9 || browseMode != "rank") return@post
@@ -9122,7 +9139,7 @@ class MainActivity : AppCompatActivity() {
         val requestVersion = ++browseRequestVersion
         val requestedPage = browsePage
         val pageSize = 12
-        io.execute {
+        catalogIo.execute {
             val playlists = library.muse.tagGroupPlaylists(groupName, requestedPage * pageSize, pageSize)
             val total = library.muse.tagGroupPlaylistCount(groupName)
             main.post {
@@ -9178,7 +9195,7 @@ class MainActivity : AppCompatActivity() {
             busy(true, getString(R.string.ui_a_0650))
             return
         }
-        io.execute {
+        catalogIo.execute {
             val playlists = library.muse.categoryPlaylists(keyword, 0, 1)
             main.post {
                 val first = playlists.firstOrNull()
@@ -9194,7 +9211,7 @@ class MainActivity : AppCompatActivity() {
         val requestedPage = browsePage
         val requestedQuery = query.trim()
         val pageSize = 12
-        io.execute {
+        catalogIo.execute {
             val playlists = library.muse.categoryPlaylists(requestedQuery, requestedPage * pageSize, pageSize)
             val total = library.muse.categoryPlaylistCount(requestedQuery)
             main.post {
@@ -9244,7 +9261,7 @@ class MainActivity : AppCompatActivity() {
         val requestVersion = ++browseRequestVersion
         val requestedPage = browsePage
         val requestedQuery = query.trim()
-        io.execute {
+        catalogIo.execute {
             val songs = if (requestedQuery.isEmpty()) {
                 library.muse.hotSongs(requestedPage * 6, 6)
             } else {
@@ -9371,7 +9388,7 @@ class MainActivity : AppCompatActivity() {
         val pageSize = 8
         val offset = requestedPage * pageSize
         val (areaFilter, typeFilter) = singerFilter(type)
-        io.execute(Runnable {
+        catalogIo.execute(Runnable {
             val singers: MutableList<Array<String?>> = if (requestedQuery.isEmpty()) {
                 library.muse.singers(areaFilter, typeFilter, offset, pageSize)
             } else {
@@ -9581,7 +9598,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         // 从数据库查询收藏歌曲
-        io.execute(Runnable {
+        catalogIo.execute(Runnable {
             val result: MutableList<Song> = ArrayList<Song>()
             for (songId in store.favoriteIds) {
                 val song = library.muse.songById(songId)
@@ -10692,7 +10709,7 @@ class MainActivity : AppCompatActivity() {
         synchronized(browseRequestsInFlight) {
             if (!browseRequestsInFlight.add(key)) return
         }
-        io.execute(Runnable {
+        catalogIo.execute(Runnable {
             try {
                 val result = queryBrowsePage(key)
                 synchronized(browsePageCache) { browsePageCache[key] = result }
