@@ -626,8 +626,6 @@ async function refresh() {
     $("#playButton span:last-child").textContent = data.playing ? t("pause") : t("resume");
     $("#playButton").dataset.action = data.playing ? "pause" : "resume";
     $("#playButton .control-icon").textContent = data.playing ? "Ⅱ" : "▶";
-    $("#musicVolume").value = data.musicVolume ?? 70;
-    $("#musicValue").textContent = data.musicVolume ?? 70;
     $("#original").classList.toggle("active", data.vocalMode === "original");
     $("#accompany").classList.toggle("active", data.vocalMode !== "original");
     $("#nextSong").textContent = data.next?.title || t("emptyQueue");
@@ -1253,8 +1251,6 @@ $("#downloadsPrev").addEventListener("click", () => loadDownloads(uiState.downlo
 $("#downloadsNext").addEventListener("click", () => loadDownloads(uiState.downloadsPage + 1));
 $("#rankPrev").addEventListener("click", () => loadRank(uiState.rankPage - 1));
 $("#rankNext").addEventListener("click", () => loadRank(uiState.rankPage + 1));
-$("#musicVolume").addEventListener("input", (event) => { $("#musicValue").textContent = event.target.value; });
-$("#musicVolume").addEventListener("change", (event) => updateAudio({ musicVolume: Number(event.target.value) }));
 let heartbeatTimer;
 let heartbeatRunning = false;
 let downloadsHeartbeatTick = 0;
